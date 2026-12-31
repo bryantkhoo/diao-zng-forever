@@ -4,8 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base32"
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -13,30 +14,26 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	sg "dzf/singapore"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
-type Player struct {
-	Name   string `json:"name"`
-	Look   int    `json:"look"`
-	Secret string `json:"-"`
-}
-type Command struct {
-	Type, Code, Token, Name string
-	Look, Seat              int
-}
 type request struct {
 	c    Command
-	peer *websocket.Conn
+	peer *client
 }
 type room struct {
-	Code    string
-	Players [4]Player
+	state
+	db      store
 	inbox   chan request
-	clients [4]*websocket.Conn
+	clients [4]*client
 }
 type server struct {
 	sync.Mutex
 	rooms map[string]*room
+	db    store
 }
 
 func random(n int) string {
@@ -44,93 +41,286 @@ func random(n int) string {
 	rand.Read(b)
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)
 }
-func send(p *websocket.Conn, v any) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if wsjson.Write(ctx, p, v) != nil {
-		p.CloseNow()
-	}
+func shuffle() []int {
+	var b [8]byte
+	rand.Read(b[:])
+	return sg.Wall(int64(binary.LittleEndian.Uint64(b[:])))
 }
-func (s *server) socket(w http.ResponseWriter, h *http.Request) {
-	p, e := websocket.Accept(w, h, nil)
-	if e != nil {
+
+type client struct {
+	out    chan []byte
+	cancel context.CancelFunc
+}
+
+func (p *client) send(v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		p.cancel()
 		return
 	}
-	defer p.CloseNow()
+	select {
+	case p.out <- data:
+	default:
+		p.cancel()
+	}
+}
+func (p *client) fail(err error) { p.send(map[string]string{"error": err.Error()}) }
+
+func (s *server) start(st state) *room {
+	r := &room{state: st, db: s.db, inbox: make(chan request)}
+	s.rooms[st.Code] = r
+	go r.run()
+	return r
+}
+
+func (s *server) socket(w http.ResponseWriter, h *http.Request) {
+	conn, err := websocket.Accept(w, h, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	ctx, cancel := context.WithCancel(h.Context())
+	defer cancel()
+	p := &client{make(chan []byte, 32), cancel}
+	go func() {
+		defer cancel()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case data := <-p.out:
+				writeCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+				err := conn.Write(writeCtx, websocket.MessageText, data)
+				stop()
+				if err != nil {
+					return
+				}
+			}
+		}
+	}()
 	var r *room
+	defer func() {
+		if r != nil {
+			r.inbox <- request{Command{Type: ""}, p}
+		}
+	}()
 	for {
 		var c Command
-		if wsjson.Read(h.Context(), p, &c) != nil {
+		if wsjson.Read(ctx, conn, &c) != nil {
+			return
+		}
+		if c.Type == "" {
 			return
 		}
 		if r == nil {
 			s.Lock()
-			if c.Type == "create" {
-				code := random(5)
-				for s.rooms[code] != nil {
-					code = random(5)
+			switch c.Type {
+			case "create":
+				if c.Seat >= 0 && c.Seat < 4 && c.Token == "" {
+					code := random(5)
+					for s.rooms[code] != nil {
+						code = random(5)
+					}
+					st := empty(code, c.Seat)
+					err := st.commit(s.db, event{Actor: c.Seat, At: time.Now().UnixMilli(), Input: guest(c), Source: "human"})
+					if err != nil {
+						s.Unlock()
+						p.fail(err)
+						continue
+					}
+					r = s.start(st)
+					c.Token = st.Tokens[c.Seat]
 				}
-				r = &room{Code: code, inbox: make(chan request)}
-				s.rooms[code] = r
-				go r.run()
-			} else {
-				r = s.rooms[strings.ToUpper(c.Code)]
+			case "join":
+				r = s.rooms[strings.ToUpper(strings.TrimSpace(c.Code))]
 			}
 			s.Unlock()
 			if r == nil {
-				send(p, map[string]string{"error": "Room not found"})
+				p.fail(errors.New("Room not found"))
 				continue
 			}
 		}
-		r.inbox <- request{c, p}
+		select {
+		case r.inbox <- request{c, p}:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
-func (r *room) run() {
-	for q := range r.inbox {
-		c := q.c
-		i := -1
-		for k, p := range r.clients {
-			if p == q.peer {
-				i = k
+
+func guest(c Command) Command {
+	return Command{Type: c.Type, Name: c.Name, Look: c.Look, Token: random(24)}
+}
+
+func (s *state) commit(db store, e event) error {
+	next := *s
+	if s.Game != nil {
+		data, err := json.Marshal(s.Game)
+		if err != nil {
+			return err
+		}
+		next.Game = nil
+		if err := json.Unmarshal(data, &next.Game); err != nil {
+			return err
+		}
+	}
+	if err := next.apply(e); err != nil {
+		return err
+	}
+	if err := db.append(next, e); err != nil {
+		log.Print("save failed: ", err)
+		return errors.New("Could not save. Please reconnect")
+	}
+	*s = next
+	return nil
+}
+
+func (r *room) join(q request, at int64) error {
+	c := q.c
+	if c.Type != "create" && c.Type != "join" {
+		return invalid
+	}
+	seat := -1
+	if c.Token != "" {
+		for i, t := range r.Tokens {
+			if t == c.Token {
+				seat = i
 			}
 		}
-		if i < 0 {
-			if c.Token != "" {
-				for k, p := range r.Players {
-					if p.Secret == c.Token {
-						i = k
-					}
+	} else if c.Type == "join" && !r.active() {
+		for k := range r.Players {
+			i := (k + c.Seat) & 3
+			if r.Players[i].Bot {
+				if err := r.commit(r.db, event{Actor: i, At: at, Input: guest(c), Source: "human"}); err != nil {
+					return err
 				}
-			} else if strings.TrimSpace(c.Name) != "" && len(c.Name) <= 60 {
-				for k := range r.Players {
-					j := (k + (c.Seat & 3)) % 4
-					if r.Players[j].Name == "" {
-						i = j
-						break
-					}
-				}
-				if i >= 0 {
-					r.Players[i] = Player{c.Name, c.Look, random(24)}
-				}
+				seat = i
+				break
 			}
-			if i < 0 {
-				send(q.peer, map[string]string{"error": "Seat unavailable"})
-				continue
-			}
-			if old := r.clients[i]; old != nil {
-				old.CloseNow()
-			}
-			r.clients[i] = q.peer
 		}
-		for j, p := range r.clients {
+	}
+	if seat < 0 {
+		return errors.New("Seat unavailable. Check your invite or saved seat")
+	}
+	if old := r.clients[seat]; old != nil {
+		old.cancel()
+	}
+	r.clients[seat] = q.peer
+	return nil
+}
+
+func (r *room) handle(q request, at int64) error {
+	seat := -1
+	for i, p := range r.clients {
+		if q.peer == p {
+			seat = i
+		}
+	}
+	c := q.c
+	if c.Type == "" {
+		if seat >= 0 {
+			r.clients[seat] = nil
+		}
+		return nil
+	}
+	if seat < 0 {
+		return r.join(q, at)
+	}
+	if c.Type == "emote" {
+		if c.Look < 0 || c.Look > 3 {
+			return invalid
+		}
+		for _, p := range r.clients {
 			if p != nil {
-				send(p, map[string]any{"code": r.Code, "players": r.Players, "you": j, "token": r.Players[j].Secret})
+				p.send(map[string]int{"emote": c.Look, "seat": seat})
+			}
+		}
+		return nil
+	}
+	if c.Type == "join" || c.Type == "create" {
+		return invalid
+	}
+	c.Token = ""
+	e := event{Actor: seat, At: at, Input: c, Source: "human"}
+	if c.Type == "deal" {
+		e.Wall = shuffle()
+	}
+	return r.commit(r.db, e)
+}
+
+func (r *room) broadcast() {
+	for i, p := range r.clients {
+		if p == nil {
+			continue
+		}
+		var game *sg.View
+		if r.Game != nil {
+			v := r.Game.View(i)
+			game = &v
+		}
+		p.send(struct {
+			Table
+			You   int      `json:"you"`
+			Token string   `json:"token"`
+			Now   int64    `json:"now"`
+			Game  *sg.View `json:"game"`
+		}{r.Table, i, r.Tokens[i], time.Now().UnixMilli(), game})
+	}
+}
+
+func (r *room) run() {
+	for {
+		e, ok := r.next()
+		var alarm <-chan time.Time
+		if ok {
+			wait := time.Until(time.UnixMilli(e.At))
+			if wait <= 0 {
+				if err := r.commit(r.db, e); err != nil {
+					log.Print(err)
+					time.Sleep(time.Second)
+					continue
+				}
+				r.broadcast()
+				continue
+			}
+			alarm = time.After(wait)
+		}
+		select {
+		case <-alarm:
+			continue
+		case q := <-r.inbox:
+			now := time.Now().UnixMilli()
+			if ok && now >= e.At {
+				if err := r.commit(r.db, e); err != nil {
+					q.peer.fail(err)
+					continue
+				}
+				r.broadcast()
+			}
+			if err := r.handle(q, now); err != nil {
+				q.peer.fail(err)
+			} else if q.c.Type != "" && q.c.Type != "emote" {
+				r.broadcast()
 			}
 		}
 	}
 }
+
 func main() {
-	s := server{rooms: make(map[string]*room)}
+	ctx := context.Background()
+	db, err := open(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.pool.Close()
+	saved, err := db.restore(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := server{rooms: make(map[string]*room), db: db}
+	for _, st := range saved {
+		s.start(st)
+	}
 	http.HandleFunc("/ws", s.socket)
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		info, _ := debug.ReadBuildInfo()
@@ -147,5 +337,6 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8097"
 	}
+	log.Print("Listening on ", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
 }
