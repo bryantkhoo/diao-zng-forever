@@ -216,7 +216,7 @@ try {
   for (const p of pages) {
     await p.locator('.results').waitFor()
     await shot(p, p === desktop ? 'results' : 'phone-results')
-    await p.locator('.results h3').last().scrollIntoViewIfNeeded()
+    await p.locator('.results section').evaluate((el) => el.scrollIntoView({block:'center'}))
     await shot(p, p === desktop ? 'ledger' : 'phone-ledger')
     assert.equal(await p.locator('.results li').count(), latest(0).game.ledger?.length ?? 0)
   }
