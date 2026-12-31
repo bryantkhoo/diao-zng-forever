@@ -50,7 +50,7 @@ func (g *Game) choices(i int) []Action {
 	if i == g.Turn {
 		return nil
 	}
-	x := g.Last
+	x := g.claimTile()
 	if !g.Passed[i] {
 		if _, ok := g.evaluate(i); ok {
 			out = append(out, Action{Kind: "win", Tile: x})
@@ -107,7 +107,7 @@ func (g *Game) Apply(i, choice int) error {
 			g.Phase, g.Last, g.From = "claim", x, i
 		default:
 			g.Proposed = a
-			g.Phase, g.Last, g.From = "rob", a.Tile, i
+			g.Phase = "rob"
 		}
 		g.Drawn = -1
 	}

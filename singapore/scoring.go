@@ -66,7 +66,7 @@ func (w *Winner) add(label string, tai int) {
 func (g *Game) evaluate(i int) (Winner, bool) {
 	w := Winner{Seat: i, Hand: slices.Clone(g.Hands[i])}
 	if g.Phase != "turn" {
-		w.Hand = append(w.Hand, g.Last)
+		w.Hand = append(w.Hand, g.claimTile())
 	}
 	melds := g.Seats[i].Melds
 	c := count(w.Hand)
@@ -157,7 +157,7 @@ func (g *Game) win(indices []int) {
 			payer = g.From
 		}
 	case "rob":
-		payer = g.From
+		payer = g.Turn
 		reason = "Robbing a Kong"
 	case "turn":
 		if g.Liable >= 0 {

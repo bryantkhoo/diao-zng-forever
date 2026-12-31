@@ -134,9 +134,19 @@ func New(wall []int, settings Settings) *Game {
 	return g
 }
 
+func (g *Game) claimTile() int {
+	if g.Phase == "rob" {
+		return g.Proposed.Tile
+	}
+	return g.Last
+}
+
 // View is a read-only projection. The draw index belongs to one player.
 func (g *Game) View(i int) View {
 	v := View{Table: g.Table, Remaining: len(g.Wall), Drawn: -1, Hand: g.Hands[i], Choices: g.choices(i)}
+	if g.Phase == "rob" {
+		v.Last, v.From = g.claimTile(), g.Turn
+	}
 	for j := range v.Seats {
 		v.Seats[j].Count = len(g.Hands[j])
 	}

@@ -79,8 +79,17 @@ func (s *state) apply(e event) error {
 	p := &s.Players[i]
 	switch c.Type {
 	case "join", "create":
-		if !p.Bot || s.active() || c.Token == "" || strings.TrimSpace(c.Name) == "" || len(c.Name) > 60 || c.Look < 0 || c.Look > 3 {
+		if !p.Bot || s.active() || c.Token == "" || strings.TrimSpace(c.Name) == "" || len(c.Name) > 60 || c.Look < 0 || c.Look > 4 {
 			return invalid
+		}
+		// Keep the auntie at the table whenever at least one bot remains.
+		if p.Look == 0 {
+			for j, b := range s.Players {
+				if i != j && b.Bot && b.Look != 0 {
+					s.Players[j].Name, s.Players[j].Look = p.Name, p.Look
+					break
+				}
+			}
 		}
 		s.Tokens[i] = c.Token
 		*p = Player{Name: strings.TrimSpace(c.Name), Look: c.Look, Reserve: 60000}

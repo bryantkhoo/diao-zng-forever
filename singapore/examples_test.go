@@ -292,3 +292,14 @@ func TestAlternateSettings(t *testing.T) {
 	}
 	totals(t, g, [4]int{})
 }
+
+func TestKongIsNotADiscard(t *testing.T) {
+	g := empty()
+	g.Last, g.From = 10, 2
+	g.Hands[0] = []int{5, 5, 5, 5}
+	g.Wall = []int{22}
+	play(t, g, 0, "concealed")
+	if v := g.View(1); v.Last != 10 || v.From != 2 {
+		t.Fatal("replacement replaced last discard with Kong")
+	}
+}

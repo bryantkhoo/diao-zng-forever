@@ -263,3 +263,13 @@ func TestSimultaneousClaims(t *testing.T) {
 	}
 	t.Fatal("could not find simultaneous claims")
 }
+
+func TestGuestAndAuntie(t *testing.T) {
+	s := empty("room", 0)
+	for i := range 3 {
+		accept(t, &s, event{Actor: i, Input: guest(Command{Type: "join", Name: "Lin", Look: 4})})
+	}
+	if p := s.Players[3]; !p.Bot || p.Name != "Auntie May" {
+		t.Fatal("missing regular")
+	}
+}
