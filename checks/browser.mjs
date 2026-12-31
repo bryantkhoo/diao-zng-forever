@@ -16,6 +16,17 @@ const pages = await Promise.all(
 const [desktop, phone] = pages
 const frames = [[], []],
   errors = []
+let retry = false,
+  expecting = -1
+async function reject(i, decision) {
+  expecting = i
+  await pages[i].evaluate(
+    (d) =>
+      window.testSocket.send(JSON.stringify({ type: 'play', decision: d, choice: 0, seat: 0 })),
+    decision,
+  )
+  await until(() => expecting === -1, 'rejection')
+}
 const latest = (i) => frames[i].at(-1)
 function button(p, name) {
   return p.getByRole('button', { name, exact: true })
@@ -32,12 +43,25 @@ async function shot(p, name) {
   await p.screenshot({ path: out + '/' + name + '.png' })
 }
 for (const [i, p] of pages.entries()) {
+  await p.addInitScript(() => {
+    const Native = window.WebSocket
+    window.WebSocket = class extends Native {
+      constructor(...args) {
+        super(...args)
+        window.testSocket = this
+      }
+    }
+  })
   p.setDefaultTimeout(4000)
   p.on('pageerror', (e) => errors.push(e))
   p.on('websocket', (ws) =>
     ws.on('framereceived', ({ payload }) => {
       const v = JSON.parse(payload)
       if (v.error) {
+        if (i === expecting && v.error === 'This action is no longer available') {
+          expecting = -1
+          return
+        }
         errors.push(Error(v.error))
         return
       }
@@ -58,6 +82,7 @@ function audit() {
           'token',
           'you',
           'players',
+          'result',
           'host',
           'settings',
           'game',
@@ -90,7 +115,8 @@ function audit() {
           'winners',
         ].sort(),
       )
-      assert.equal(g.hand.length, g.seats[i].count)
+      if (g.phase === 'end') assert.deepEqual(g.hand, [])
+      else assert.equal(g.hand.length, g.seats[i].count)
       for (const s of g.seats)
         assert.deepEqual(
           Object.keys(s).sort(),
@@ -128,6 +154,35 @@ try {
   await until(() => latest(0)?.players[1].name === 'Mei' && latest(1), 'two guests')
   assert.deepEqual(latest(0).settings, latest(1).settings)
   assert.equal(latest(1).players.filter((p) => p.bot).length, 2)
+  // Dispatch both changes before the server can send either acknowledgement.
+  async function changeRules(min, stake) {
+    const count = frames[1].length
+    await desktop.locator('.rules select').evaluateAll(
+      (els, values) => {
+        for (const [index, value] of [
+          [0, values[0]],
+          [2, values[1]],
+        ]) {
+          els[index].value = String(value)
+          els[index].dispatchEvent(new Event('change', { bubbles: true }))
+        }
+      },
+      [min, stake],
+    )
+    await until(() => frames[1].length >= count + 2, 'two settings updates')
+    assert.equal(latest(1).settings.min, min)
+    assert.equal(latest(1).settings.stake, stake)
+    await until(() => latest(0).settings.stake === stake, 'host settings')
+    await desktop.waitForFunction(
+      ([min, stake]) => {
+        const els = document.querySelectorAll('.rules select')
+        return Number(els[0].value) === min && Number(els[2].value) === stake
+      },
+      [min, stake],
+    )
+  }
+  await changeRules(2, 5)
+  await changeRules(1, 1)
   await shot(desktop, 'lobby')
   await button(desktop, 'Deal hand').click()
   await until(() => latest(1)?.game && latest(0)?.game, 'deal')
@@ -139,7 +194,14 @@ try {
   await phone.setViewportSize({ width: 390, height: 844 })
   await phone.getByText('Rotate to landscape').waitFor()
   await phone.setViewportSize({ width: 844, height: 390 })
-  await shot(desktop, 'opening')
+  await reject(1, latest(1).decision)
+
+  await button(phone, 'Emotes').tap()
+  await button(phone, 'Shiok!').tap()
+  await desktop.locator('.seats strong').waitFor()
+  await button(phone, 'Away').tap()
+  await button(phone, 'Return').tap()
+  await until(() => !latest(0).players[1].away, 'return')
   let swipe = false,
     claim = false,
     late = false,
@@ -176,6 +238,7 @@ try {
     const p = pages[i],
       v = latest(i),
       g = v.game
+    if (!retry && g.phase === 'claim') retry = { i, decision: v.decision }
     const press = (el) => (i ? el.tap() : el.click())
     if (g.drawn >= 0) {
       const reveal = button(p, 'Reveal tile')
@@ -216,10 +279,14 @@ try {
   for (const p of pages) {
     await p.locator('.results').waitFor()
     await shot(p, p === desktop ? 'results' : 'phone-results')
-    await p.locator('.results section').evaluate((el) => el.scrollIntoView({block:'center'}))
+    await p.locator('.results section').evaluate((el) => el.scrollIntoView({ block: 'center' }))
     await shot(p, p === desktop ? 'ledger' : 'phone-ledger')
     assert.equal(await p.locator('.results li').count(), latest(0).game.ledger?.length ?? 0)
   }
+  assert(retry)
+  await reject(retry.i, retry.decision)
+  await sleep(150)
+  console.log('Rejected wrong seat and settled claim in Chrome, emote delivered, Away returned')
   audit()
   const result = latest(0).game
   await button(desktop, 'Deal again').click()
@@ -239,6 +306,7 @@ try {
     transfers: result.ledger?.length,
     rematch: true,
   })
+  if (process.env.REQUIRE_LATE) assert(late, 'Hand finished before the late table')
   assert(swipe && tap && claim, 'Repeat for a hand with phone draws and a claim')
 } catch (e) {
   for (const [i, p] of pages.entries()) await shot(p, 'failure' + i).catch(() => {})

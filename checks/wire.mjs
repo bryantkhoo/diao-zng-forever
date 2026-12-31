@@ -39,7 +39,8 @@ function check(view, i) {
   )
   for (const s of g.seats)
     assert.deepEqual(Object.keys(s).sort(), ['count', 'net', 'discards', 'bonus', 'melds'].sort())
-  assert.equal(g.hand.length, g.seats[i].count)
+  if (g.phase === 'end') assert.deepEqual(g.hand, [])
+  else assert.equal(g.hand.length, g.seats[i].count)
   if (g.turn !== i) assert.equal(g.drawn, -1)
   if (g.phase === 'turn' && g.turn !== i) assert.equal(g.choices, null)
 }

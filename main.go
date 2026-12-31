@@ -264,6 +264,11 @@ func (r *room) broadcast() {
 		var game *sg.View
 		if r.Game != nil {
 			v := r.Game.View(i)
+			if v.Phase == "end" {
+				// A new guest may occupy a former bot seat after settlement.
+				// Results need only the public winning tiles, never private racks.
+				v.Hand = []int{}
+			}
 			game = &v
 		}
 		p.send(struct {
@@ -277,6 +282,7 @@ func (r *room) broadcast() {
 }
 
 func (r *room) run() {
+roomLoop:
 	for {
 		e, ok := r.next()
 		var alarm <-chan time.Time
@@ -298,12 +304,13 @@ func (r *room) run() {
 			continue
 		case q := <-r.inbox:
 			now := time.Now().UnixMilli()
-			if ok && now >= e.At {
+			for ok && now >= e.At {
 				if err := r.commit(r.db, e); err != nil {
 					q.peer.fail(err)
-					continue
+					continue roomLoop
 				}
 				r.broadcast()
+				e, ok = r.next()
 			}
 			if err := r.handle(q, now); err != nil {
 				q.peer.fail(err)

@@ -41,6 +41,7 @@ export type Room = {
   token: string
   you: number
   players: Player[]
+  result: Player[] | null
   host: number
   settings: Settings
   game: Game | null

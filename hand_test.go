@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	sg "dzf/singapore"
@@ -271,5 +272,94 @@ func TestGuestAndAuntie(t *testing.T) {
 	}
 	if p := s.Players[3]; !p.Bot || p.Name != "Auntie May" {
 		t.Fatal("missing regular")
+	}
+}
+
+func TestLateGuest(t *testing.T) {
+	s := empty("room", 0)
+	for i := range 2 {
+		accept(t, &s, event{Actor: i, Input: guest(Command{Type: "join", Name: "Original"})})
+	}
+	accept(t, &s, event{Wall: sg.Wall(1), Input: Command{Type: "deal"}})
+	for s.active() {
+		e, ok := s.next()
+		if !ok {
+			t.Fatal("missing decision")
+		}
+		accept(t, &s, e)
+	}
+	original := s.Players
+	for _, i := range []int{3, 2} {
+		accept(t, &s, event{Actor: i, Input: guest(Command{Type: "join", Name: "New guest"})})
+	}
+	r := room{state: s}
+	for i := range 4 {
+		r.clients[i] = &client{out: make(chan []byte, 1)}
+	}
+	r.broadcast()
+	for i, p := range r.clients {
+		var v struct {
+			Game   *sg.View
+			Result *[4]Player
+		}
+		if err := json.Unmarshal(<-p.out, &v); err != nil {
+			t.Fatal(err)
+		}
+		if i >= 2 && v.Game != nil && len(v.Game.Hand) > 0 {
+			t.Error("guest received previous player's hand")
+		}
+		if v.Result == nil || *v.Result != original {
+			t.Error("result no longer belongs to original roster")
+		}
+		if i < 2 && (v.Game == nil || v.Game.Phase != "end") {
+			t.Fatal("lost result")
+		}
+	}
+}
+
+func TestAwayCannotRescueExpiredPong(t *testing.T) {
+	s := start(t, 72)
+	for range 2 {
+		e, _ := s.next()
+		accept(t, &s, e)
+	}
+	e, ok := s.next()
+	if !ok || e.Actor != 3 || e.At != 81000 || s.Game.Phase != "claim" {
+		t.Fatal("expected simultaneous claims")
+	}
+	if s.apply(event{At: e.At + 1, Actor: 3, Input: Command{Type: "away", Away: true}}) == nil {
+		next, _ := s.next()
+		t.Fatalf("control changed before outstanding timeout, next action %s", s.Game.View(3).Choices[*next.Input.Choice].Kind)
+	}
+	accept(t, &s, e)
+	accept(t, &s, event{At: e.At + 1, Actor: 3, Input: Command{Type: "away", Away: true}})
+}
+
+func TestSocketSeatProjection(t *testing.T) {
+	s := start(t, 7)
+	r := room{state: s}
+	for i := range 4 {
+		r.clients[i] = &client{out: make(chan []byte, 1)}
+	}
+	for step := 0; step < 20; step++ {
+		r.broadcast()
+		for i, p := range r.clients {
+			var v struct {
+				Game  sg.View
+				Token string
+				You   int
+			}
+			if err := json.Unmarshal(<-p.out, &v); err != nil {
+				t.Fatal(err)
+			}
+			if v.You != i || v.Token != r.Tokens[i] || !slices.Equal(v.Game.Hand, r.Game.Hands[i]) {
+				t.Fatalf("private data for wrong seat at step %d seat %d", step, i)
+			}
+		}
+		e, ok := r.next()
+		if !ok {
+			break
+		}
+		accept(t, &r.state, e)
 	}
 }

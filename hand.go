@@ -20,6 +20,7 @@ type Player struct {
 // Only this projection and the requesting seat's view go over the socket.
 type Table struct {
 	Code     string      `json:"code"`
+	Result   *[4]Player  `json:"result"`
 	Players  [4]Player   `json:"players"`
 	Host     int         `json:"host"`
 	Settings sg.Settings `json:"settings"`
@@ -38,11 +39,11 @@ type state struct {
 }
 
 type Command struct {
-	Type, Code, Token, Name string
-	Look, Seat, Decision    int
-	Choice                  *int
-	Away                    bool
-	Settings                sg.Settings
+	Type, Code, Token, Name, Field string
+	Look, Seat, Decision           int
+	Choice                         *int
+	Away                           bool
+	Settings                       sg.Settings
 }
 
 // event adds trusted room inputs. A client cannot supply its actor or wall.
@@ -94,6 +95,9 @@ func (s *state) apply(e event) error {
 		s.Tokens[i] = c.Token
 		*p = Player{Name: strings.TrimSpace(c.Name), Look: c.Look, Reserve: 60000}
 	case "away":
+		if due, ok := s.next(); ok && due.At <= e.At {
+			return invalid
+		}
 		if p.Bot || p.Away == c.Away {
 			return invalid
 		}
@@ -108,12 +112,34 @@ func (s *state) apply(e event) error {
 		if s.Host != i || s.active() || !valid(c.Settings) {
 			return invalid
 		}
-		s.Settings = c.Settings
+		// Two edits can arrive from the same snapshot. Apply only the
+		// selected field, preserving changes already made by the first edit.
+		switch c.Field {
+		case "min":
+			s.Settings.Min = c.Settings.Min
+		case "stake":
+			s.Settings.Stake = c.Settings.Stake
+		case "cap":
+			s.Settings.Cap = c.Settings.Cap
+		case "split":
+			s.Settings.Split = c.Settings.Split
+		case "flowers":
+			s.Settings.Flowers = c.Settings.Flowers
+		case "animals":
+			s.Settings.Animals = c.Settings.Animals
+		case "instant":
+			s.Settings.Instant = c.Settings.Instant
+		case "":
+			s.Settings = c.Settings
+		default:
+			return invalid
+		}
 	case "deal":
 		if s.Host != i || s.active() || c.Decision != s.Decision || len(e.Wall) != 148 {
 			return invalid
 		}
 		s.Game = sg.New(slices.Clone(e.Wall), s.Settings)
+		s.Result = nil
 		s.Round++
 		s.Misses = [4]int{}
 		for j := range s.Players {
@@ -172,6 +198,8 @@ func (s *state) advance(at int64) {
 		for j, seat := range v.Seats {
 			s.Players[j].Session += seat.Net
 		}
+		finished := s.Players
+		s.Result = &finished
 	}
 }
 

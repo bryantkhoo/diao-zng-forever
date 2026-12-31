@@ -113,7 +113,11 @@ function Rules({ r, send }: { r: Room; send: Send }) {
           value={Number(v)}
           onChange={(e) => {
             const value = +e.target.value
-            send({ type: 'settings', settings: { ...r.settings, [key]: values ? value : !!value } })
+            send({
+              type: 'settings',
+              field: key,
+              settings: { ...r.settings, [key]: values ? value : !!value },
+            })
           }}
         >
           {values ? (
@@ -148,6 +152,7 @@ function Rules({ r, send }: { r: Room; send: Send }) {
 }
 function Lounge({ room: r, send }: { room: Room; send: Send }) {
   const g = r.game
+  const finished = r.result ?? r.players
   const [copy, setCopy] = useState('')
   async function invite() {
     try {
@@ -168,7 +173,7 @@ function Lounge({ room: r, send }: { room: Room; send: Send }) {
             {g.winners?.map((w) => (
               <article key={w.seat}>
                 <h3>
-                  {r.players[w.seat].name} wins · {w.tai} tai
+                  {finished[w.seat].name} wins · {w.tai} tai
                 </h3>
                 <TileSet list={w.hand} />
                 {g.seats[w.seat].melds?.map((m, i) => (
@@ -189,10 +194,10 @@ function Lounge({ room: r, send }: { room: Room; send: Send }) {
                 {g.seats.map((s, i) => (
                   <tr key={i}>
                     <td>
-                      {winds[i]} · {r.players[i].name}
+                      {winds[i]} · {finished[i].name}
                     </td>
                     <td>{signed(s.net)}</td>
-                    <td>{signed(r.players[i].session)}</td>
+                    <td>{signed(finished[i].session)}</td>
                   </tr>
                 ))}
               </tbody>
