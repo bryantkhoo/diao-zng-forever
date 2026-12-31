@@ -48,8 +48,10 @@ func shuffle() []int {
 }
 
 type client struct {
-	out    chan []byte
-	cancel context.CancelFunc
+	out           chan []byte
+	cancel        context.CancelFunc
+	replaced      bool // owned by the room
+	closeReplaced func()
 }
 
 func (p *client) send(v any) {
@@ -81,7 +83,9 @@ func (s *server) socket(w http.ResponseWriter, h *http.Request) {
 	defer conn.CloseNow()
 	ctx, cancel := context.WithCancel(h.Context())
 	defer cancel()
-	p := &client{make(chan []byte, 32), cancel}
+	p := &client{out: make(chan []byte, 32), cancel: cancel, closeReplaced: func() {
+		conn.Close(websocket.StatusPolicyViolation, "Seat opened in another tab")
+	}}
 	go func() {
 		defer cancel()
 		for {
@@ -203,7 +207,8 @@ func (r *room) join(q request, at int64) error {
 		return errors.New("Seat unavailable. Check your invite or saved seat")
 	}
 	if old := r.clients[seat]; old != nil {
-		old.cancel()
+		old.replaced = true
+		go old.closeReplaced()
 	}
 	r.clients[seat] = q.peer
 	return nil
@@ -222,6 +227,9 @@ func (r *room) handle(q request, at int64) error {
 			r.clients[seat] = nil
 		}
 		return nil
+	}
+	if q.peer.replaced {
+		return invalid
 	}
 	if seat < 0 {
 		return r.join(q, at)
