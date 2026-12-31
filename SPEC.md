@@ -1,32 +1,60 @@
 # Diao Zng Forever
 
-**First playable hand · Product specification v0.1**
+**Social Singapore Mahjong · Product specification v0.2**
 
-It's a weeknight in a fictional Singapore in the 1980s or 1990s. Everyone in the block knows which flat to visit for a game. The Mahjong auntie has the table set up in her living room. Come alone or bring up to three friends. There should always be enough regulars for a game.
+A friend drops a link in the group chat. Two of you sit down, two regulars fill the empty seats and the tiles start moving. You can see a friend's reaction to your discard and check exactly why you paid them at the end. You can play another hand without sending another link.
 
-The first release succeeds when four seats can play one complete hand of Singapore Mahjong online, each player can explain the final payments, and the people around the table feel familiar enough to want another game.
-
-This document defines the house rules for this table. Passages marked **Provisional** fill gaps in the first hand so different builds can play by the same rules. They apply to this draft only and are open to revision. Examples use the default settings unless stated otherwise.
+The [first playable milestone](#bootstrap-handoff) tests that experience on two devices. The wider product supports one to four friends at a private table. The detailed [house rules](#house-settings) below govern Singapore Mahjong. Passages marked **Provisional** supply concrete defaults for this draft. Examples use the default settings unless stated otherwise.
 
 ## Take a seat
 
-1. Open the game in a desktop or mobile browser. Start a private table or join a friend's table. A player can play alone without waiting for other humans.
-2. Pick an available character. Provide at least four distinct characters, including the auntie. No two players can occupy the same seat or control the same character. When two people pick the same character, one gets it and the other can pick again.
-3. The host chooses the house rules. All players can see the effective settings before the deal. Lock them for the hand. Fill vacant seats with unselected characters controlled by bots. Four humans can play together.
-4. Play through the deal, replacements, turns, claims and settlement. Show the active seat, each discard, exposed sets, bonuses, point changes and each player's own concealed tiles. Keep other players' concealed hands private, including in data delivered to a player's device.
-5. Finish on a win or an exhausted wall. Show what ended the hand, the winning tiles and scoring breakdown where applicable, and each seat's net change. Make every payment traceable to an event. Players can start another independent hand with fresh balances.
+1. Create a private room in a desktop, tablet or mobile browser. Share a link or room code. Guests enter a display name and choose their own appearance without installing anything or creating an account.
+2. Give each human a distinct seat. If two people request the same seat, offer the other player a remaining seat. Friends can look alike. Fill vacancies with bots from the original cast, including the auntie. Their appearances and personalities are defaults for bots only.
+3. The host selects the setting and house rules. Show the effective rules to everyone before dealing and lock them for the hand. A returning player can reclaim their own seat. The shared invite alone never grants control of an occupied seat.
+4. Show whose turn it is, the deadline, discards, exposed sets, bonuses, legal actions and payments. Send each player only their own concealed tiles and private choices. Keep the wall order and other concealed hands off their device.
+5. On a win or exhausted wall, show the result, winning tiles where applicable, tai breakdown and each seat's net change. Link each transfer to the event and rule that caused it. Chips represent virtual points only. Start the next hand in the same room with fresh balances. Track session results separately for friendly comparisons.
 
-Build for the browser in TypeScript. Framework, rendering, storage and service boundaries are open. No real money, persistent balances, rankings, accounts, multi-hand tournament, explorable neighbourhood or ongoing character relationships are required.
+## Around the table
 
-## The auntie's living room
+Use original 2D pixel art. Start in a lived-in HDB flat at dusk. A turning fan, light through the gate and a glass of kopi can make it feel familiar. Use a wide isometric view while waiting and between hands. During play, hold a stable, elevated view with straight discard rows, expressive friends around the edges and a separate rack within reach. Prioritise tile readability whenever space is tight.
 
-Use original 2D pixel art. Start with an isometric view of the flat. Move closer to the table as play starts. Keep the player's hand separately readable and selectable throughout play. Pull back for a result or reaction when nobody needs to act. Camera movement must never obscure a decision, move a tile out from under a tap or consume a player's chance to claim.
+Play in landscape only. In portrait, prompt the player to rotate. Keep their seat and the server clock running. On a small landscape phone, players must be able to distinguish adjacent tiles, inspect meld choices and reach actions without hover. Reactions and camera transitions must never cover decisions, shift tap targets or shorten a claim window.
 
-The flat should feel lived in. A standing fan turning beside the table, a biscuit tin full of odds and ends or light from the corridor through a metal gate can place the scene. These are examples, not a prop checklist. Keep the setting grounded, the humour affectionate and the period consistent. A glance between neighbours can carry a joke.
+Tap to select and confirm a discard, or drag a tile onto the table. Allow manual rearrangement and optional auto-sort. After the player chooses a legal meld, arrange it automatically. Let players tap to reveal a draw immediately or slowly slide upwards with either thumb on their preferred side. Reveal the face in proportion to the swipe. The reveal stays private and never pauses the clock or changes the draw. Use tile clacks and subtle haptics where supported.
 
-Give each character a distinctive silhouette, idle movement and reactions to events. A bot's play should reveal a recognisable tendency over repeated hands. For example, one might eagerly claim Pongs while another keeps a flexible hand. A human taking that seat retains its appearance and reactions and makes all their own decisions. No character gets better odds, privileged information or special moves. Bots may use only what a human in that seat could know.
+### Beyond the first hand
 
-On touch screens a player must be able to distinguish adjacent tiles, inspect a possible claim and commit the intended action without hover. On every screen, leave enough time to understand who claimed what and why points moved.
+- Let players customise skin tone, hair, features, clothing, accessories, idle movements, reactions and signature emotes. Personalities are cosmetic. Reactions must never give away private information. Start with emotes for communication. Voice chat can come later.
+- Give regular bots distinct styles, from eager Pong claims to defensive play. Every bot, including a temporary substitute, gets only the information available to that seat.
+- Add host-selectable settings such as a kopitiam after hours, a Peranakan shophouse in the rain and a rooftop at night. Keep the same table layout. Give ambience, tile effects, original adaptive music and character voices independent volume controls. Select voiced calls independently of appearance.
+- Keep invitations simple. Persistent identities, shared rooms and decorations, group history, leaderboards, public ranking and native apps can wait. Evaluate Capacitor when native packaging is needed.
+
+## Timed decisions
+
+Show the server deadline. Default to 15 seconds per turn, then draw automatically from a personal 60-second reserve for the hand. Show the remaining reserve. Give eligible opponents 5 seconds to claim or pass, without spending the reserve. Resolve once all eligible seats answer or the window closes. Apply the priority and triple-win rules below regardless of response order.
+
+When the turn and reserve expire, discard the drawn playable tile. After two consecutive missed turns a bot plays for that seat. Choosing **Away** gives a bot control immediately. On return, resume at the next available decision. A disconnect keeps the same clock and seat. Never accept both a bot and a human action for one decision.
+
+**Provisional timing details.** An expired claim counts as a pass, including 过胡 when a legal win was available. Claim passes do not count as missed turns. A completed human turn resets the missed-turn count. When there is no drawn tile, as after a Chow or Pong or on East's opening turn, discard the last legal tile in server deal order. Ignore local rack sorting. A replacement draw uses the final playable replacement. Automatic wins resolve before any discard.
+
+## Bootstrap handoff
+
+The first runnable journey is a private hand between two guests on separate devices and two fair bots in the HDB room. Use a desktop browser and a landscape phone. A guest joins by link, both see the default settings, the host deals and the four seats play to settlement or a draw. Either guest can inspect the ledger. Keep the room available for a rematch. Include timed turns, reconnect and both reveal gestures. Start with simple guest appearances and legal bot play. Extra venues, a full avatar editor, advanced personalities, audio production and another playable variant can follow.
+
+### Engineering decisions
+
+- Use TypeScript with React for rooms, settings and results, PixiJS for the table and gestures, and WebSockets for commands and seat-specific updates. The server supplies legal choices.
+- Build a modular Go monolith. One goroutine per active room serialises commands, timeouts and changes of control. Keep the deterministic rules package independent of clocks, networking and storage. Supply explicit inputs for time and randomness. Isolate tile composition, legal moves, win evaluation, scoring, settlement and round progression by variant. Implement Singapore first.
+- Keep live state in memory. Persist the initial wall order, locked settings, ruleset version and every accepted game action in PostgreSQL before acknowledging it. Include bot actions, claim responses, deadlines, reserve usage and control changes needed for recovery. Keep ordered action IDs and periodic snapshots. Restore the latest snapshot and replay subsequent actions, or replay from the start. Process elapsed deadlines once. Retries must never pay twice. Restrict full replay data to the server.
+
+### Evidence before wider autonomy
+
+1. Run the [worked examples](#examples-players-can-check) as independent acceptance fixtures with explicit expected results. Simulate seeded games and check all 148 tiles are accounted for, actions are legal, transfers sum to zero and replay reproduces the outcome.
+2. Exercise two isolated browser sessions against the real server. Inspect messages for leaks on join, draw and reconnect. Reject a wrong-seat action and retry a settled claim. Confirm both views agree on the public table and ledger.
+3. Use a controlled clock to test a slow reveal, a missed claim, reserve exhaustion, two missed turns, Away and return. Restart mid-hand after a payment. Compare the recovered state and final ledger with an uninterrupted run.
+4. Play a complete hand on two devices. Record the viewport sizes and show a crowded late hand, a claim and settlement. Check both thumb positions and instant reveal. Ask the players to identify the latest discard and explain a payment. Record any untested device or usability assumption explicitly.
+
+Start with the default table and the worked examples. Keep the provisional choices below visible in reviews. No further product decision blocks this first journey. Broader implementation depends on evidence that the journey works.
 
 ## House settings
 
@@ -47,7 +75,7 @@ On touch screens a player must be able to distinguish adjacent tiles, inspect a 
 
 Expose flowers and animals and replace each until the hand contains only playable tiles. Resolve opening replacements in seat order starting with East. East may declare a winning opening hand or a legal Kong before the first discard. An opening win uses self-draw payments. East discards first if play continues. Play proceeds East, South, West, North, then East again. Draw from the front of the wall and replace from the back. If a required draw is impossible, end in a draw. Keep completed instant payments.
 
-On a normal turn draw, resolve replacements, then win, declare a legal Kong or discard. Give eligible opponents a chance to claim or pass before advancing. A Pong takes a matching pair plus the discard. A Chow completes three consecutive ranks in one suit and is available only to the next seat. After a Chow or Pong, discard without drawing. A Kong requires a replacement. Wins outrank all other claims. Kong and Pong outrank Chow. Break equal priority by turn order after the discarder. Offer explicit passes with no automatic timeout for this draft. Skip seats with no legal response.
+On a normal turn draw, resolve replacements, then win, declare a legal Kong or discard. Give eligible opponents a chance to claim or pass before advancing. A Pong takes a matching pair plus the discard. A Chow completes three consecutive ranks in one suit and is available only to the next seat. After a Chow or Pong, discard without drawing. A Kong requires a replacement. Wins outrank all other claims. Kong and Pong outrank Chow. Break equal priority by turn order after the discarder. Offer explicit passes and apply the [claim deadline](#timed-decisions). Skip seats with no legal response.
 
 **Provisional hand values.** A standard win needs four sets and a pair. A set is a Chow, Pong or declared Kong. Count exposed sets toward the four. Also allow Thirteen Orphans, one of each suited terminal and honour plus a duplicate of any one of them. For this draft its base value is 5 tai. These are the initial base scores, before flowers, animals and situational bonuses.
 
